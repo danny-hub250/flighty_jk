@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0B1220">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Night Flight — 실시간 항공편 추적</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=IBM+Plex+Sans+KR:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root{
+    --bg:#0B1220; --panel:#121B2C; --panel-2:#182338; --line:#233149;
+    --ink:#E9EFF8; --muted:#8CA0BA; --accent:#FFB454; --route:#5FA8FF;
+    --ok:#4ADE80; --warn:#F87171; --radius:16px;
+    --safe-top:env(safe-area-inset-top,0px);
+    --safe-bottom:env(safe-area-inset-bottom,0px);
+  }
+  *{box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent;}
+  html,body{height:100%;}
+  body{
+    background:var(--bg); color:var(--ink);
+    font-family:'IBM Plex Sans KR', sans-serif;
+    display:flex; flex-direction:column; min-height:100dvh;
+    padding-top:var(--safe-top);
+  }
+  header{
+    padding:14px 18px 12px; border-bottom:1px solid var(--line);
+    display:flex; align-items:center; gap:12px; flex-wrap:wrap;
+  }
+  .logo{display:flex; align-items:center; gap:10px;}
+  .beacon{width:10px; height:10px; border-radius:50%; background:var(--accent);
+    box-shadow:0 0 0 0 rgba(255,180,84,.6); animation:pulse 2.2s infinite;}
+  @keyframes pulse{
+    0%{box-shadow:0 0 0 0 rgba(255,180,84,.55);}
+    70%{box-shadow:0 0 0 14px rgba(255,180,84,0);}
+    100%{box-shadow:0 0 0 0 rgba(255,180,84,0);}
+  }
+  .logo h1{font-family:'Space Grotesk'; font-size:17px; font-weight:700; letter-spacing:.04em; white-space:nowrap;}
+  .logo span{color:var(--muted); font-size:12px; margin-left:6px; font-family:'IBM Plex Sans KR'; font-weight:400;}
+  .search{display:flex; gap:8px; margin-left:auto; flex-wrap:wrap;}
+  .search input, .search select{
+    background:var(--panel-2); border:1px solid var(--line); color:var(--ink);
+    border-radius:10px; padding:11px 12px; font-size:16px; min-height:44px;
+    font-family:'IBM Plex Mono', monospace;
+  }
+  .search input{width:150px; text-transform:uppercase;}
+  .search input:focus, .search select:focus{outline:2px solid var(--route); outline-offset:1px;}
+  .search button{
+    background:var(--accent); color:#1A1408; border:none; border-radius:10px;
+    padding:11px 18px; font-size:16px; font-weight:700; cursor:pointer; min-height:44px;
+    font-family:'IBM Plex Sans KR';
+  }
+  .search button:active{filter:brightness(.92);}
+  .hint{width:100%; color:var(--muted); font-size:12px; padding:2px 2px 0; line-height:1.5;}
+
+  main{flex:1; display:grid; grid-template-columns:400px 1fr; min-height:0;}
+
+  /* ---------- flight strip panel ---------- */
+  .strip{
+    padding:18px; border-right:1px solid var(--line);
+    display:flex; flex-direction:column; gap:14px; overflow-y:auto;
+    padding-bottom:calc(18px + var(--safe-bottom));
+  }
+  .status-line{display:flex; align-items:center; gap:8px; font-size:13px; color:var(--muted); line-height:1.5;}
+  .dot{width:8px; height:8px; border-radius:50%; background:var(--muted); flex:none;}
+  .dot.live{background:var(--ok);}
+  .dot.off{background:var(--warn);}
+
+  .flight-head{display:flex; align-items:baseline; gap:12px;}
+  .flight-code{font-family:'Space Grotesk'; font-size:40px; font-weight:700; letter-spacing:.02em;}
+  .callsign{font-family:'IBM Plex Mono'; font-size:13px; color:var(--muted);}
+
+  .route-card{
+    background:var(--panel); border:1px solid var(--line); border-radius:var(--radius);
+    padding:16px;
+  }
+  .airports{display:flex; justify-content:space-between; align-items:center; gap:8px;}
+  .apt{text-align:left; min-width:0;}
+  .apt.dst{text-align:right;}
+  .apt .code{font-family:'Space Grotesk'; font-size:26px; font-weight:700;}
+  .apt .name{font-size:12px; color:var(--muted); margin-top:2px;}
+  .plane-mid{color:var(--accent); font-size:17px; flex:none;}
+
+  .progress-wrap{margin-top:14px;}
+  .progress-track{height:6px; background:var(--panel-2); border-radius:3px; position:relative; overflow:visible;}
+  .progress-fill{
+    height:100%; width:0%; border-radius:3px;
+    background:linear-gradient(90deg, var(--route), var(--accent));
+    transition:width .8s ease;
+  }
+  .progress-plane{
+    position:absolute; top:50%; left:0%;
+    transform:translate(-50%,-50%); transition:left .8s ease;
+    font-size:16px; color:var(--accent); filter:drop-shadow(0 0 6px rgba(255,180,84,.7));
+  }
+  .progress-labels{display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin-top:8px;
+    font-family:'IBM Plex Mono';}
+
+  .eta-card{
+    background:linear-gradient(160deg, var(--panel), var(--panel-2));
+    border:1px solid var(--line); border-radius:var(--radius); padding:16px;
+  }
+  .eta-card .label{font-size:12px; color:var(--muted); letter-spacing:.08em;}
+  .eta-card .big{font-family:'Space Grotesk'; font-size:32px; font-weight:700; margin-top:4px;}
+  .eta-card .sub{font-size:13px; color:var(--muted); margin-top:4px; line-height:1.5;}
+
+  .grid2{display:grid; grid-template-columns:1fr 1fr; gap:10px;}
+  .stat{background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px 14px;}
+  .stat .k{font-size:11px; color:var(--muted); letter-spacing:.06em;}
+  .stat .v{font-family:'IBM Plex Mono'; font-size:17px; font-weight:500; margin-top:4px; word-break:break-all;}
+  .stat .v small{font-size:11px; color:var(--muted);}
+
+  .msg{
+    background:var(--panel); border:1px dashed var(--line); border-radius:12px;
+    padding:14px; font-size:13px; color:var(--muted); line-height:1.6;
+  }
+  .refresh{font-size:12px; color:var(--muted); font-family:'IBM Plex Mono';}
+
+  /* ---------- map ---------- */
+  #map{width:100%; height:100%; min-height:300px; background:#0B1220;}
+  .leaflet-container{background:#0B1220; font-family:'IBM Plex Sans KR';}
+  .plane-icon{transition:transform 1s linear;}
+
+  footer{padding:10px 18px calc(10px + var(--safe-bottom)); border-top:1px solid var(--line); color:var(--muted); font-size:11px; line-height:1.5;}
+
+  /* ---------- 모바일: 지도 상단 / 정보 하단 ---------- */
+  @media(max-width:860px){
+    header{padding:12px 14px 10px;}
+    .logo h1 span{display:none;}
+    .search{margin-left:0; width:100%;}
+    .search input{flex:1; width:auto; min-width:0;}
+    .search select{flex:1; min-width:0;}
+    .search button{flex:none;}
+    .hint{display:none;}
+    main{grid-template-columns:1fr; grid-template-rows:44dvh 1fr;}
+    #map{order:-1; min-height:0; height:100%;}
+    .strip{border-right:none; border-top:1px solid var(--line); padding:14px;}
+    .flight-code{font-size:34px;}
+    .eta-card .big{font-size:28px;}
+  }
+  @media (prefers-reduced-motion: reduce){
+    .beacon{animation:none;} *{transition:none !important;}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <div class="beacon"></div>
+    <h1>NIGHT FLIGHT<span>실시간 항공편 추적</span></h1>
+  </div>
+  <div class="search">
+    <input id="flightInput" placeholder="편명 (예: KE908)" value="" spellcheck="false" autocapitalize="characters" autocomplete="off">
+    <select id="routeSelect" title="노선 (자동 인식 실패 시 선택)">
+      <option value="">노선 자동 인식</option>
+    </select>
+    <button id="trackBtn">추적</button>
+  </div>
+  <div class="hint">편명 입력 (KE908, OZ522, BA17 …) 또는 관제 콜사인 직접 입력 (KAL908, AAR522, BAW17 …). 경유편은 노선을 직접 선택하세요.</div>
+</header>
+
+<main>
+  <aside class="strip">
+    <div class="status-line"><div class="dot" id="statusDot"></div><span id="statusText">편명을 입력하고 추적을 시작하세요</span></div>
+
+    <div class="flight-head">
+      <div class="flight-code" id="flightCode">—</div>
+      <div class="callsign" id="callsignShown"></div>
+    </div>
+
+    <div class="route-card">
+      <div class="airports">
+        <div class="apt"><div class="code" id="orgCode">—</div><div class="name" id="orgName">출발지</div></div>
+        <div class="plane-mid">✈</div>
+        <div class="apt dst"><div class="code" id="dstCode">—</div><div class="name" id="dstName">도착지</div></div>
+      </div>
+      <div class="progress-wrap">
+        <div class="progress-track">
+          <div class="progress-fill" id="progFill"></div>
+          <div class="progress-plane" id="progPlane">✈</div>
+        </div>
+        <div class="progress-labels">
+          <span id="progPct">0%</span>
+          <span id="progRemain">남은 거리 —</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="eta-card">
+      <div class="label">도착 예상 (한국시간 KST)</div>
+      <div class="big" id="etaTime">--:--</div>
+      <div class="sub" id="etaSub">현재 속도 기준 추정치</div>
+    </div>
+
+    <div class="grid2">
+      <div class="stat"><div class="k">고도</div><div class="v" id="stAlt">— <small>ft</small></div></div>
+      <div class="stat"><div class="k">지상 속도</div><div class="v" id="stSpd">— <small>km/h</small></div></div>
+      <div class="stat"><div class="k">기수 방향</div><div class="v" id="stTrk">— <small>°</small></div></div>
+      <div class="stat"><div class="k">기체 (등록번호)</div><div class="v" id="stReg">—</div></div>
+    </div>
+
+    <div class="msg" id="msgBox">
+      ✈ 이 페이지는 전 세계 자원봉사 수신기의 ADS-B 신호(adsb.lol / airplanes.live)를 사용합니다.
+      이륙 전이거나 시베리아·해상 등 수신기가 없는 구간에서는 일시적으로 신호가 끊길 수 있으며,
+      마지막 수신 위치를 기준으로 표시합니다.
+    </div>
+
+    <div class="refresh" id="refreshInfo"></div>
+  </aside>
+
+  <div id="map"></div>
+</main>
+
+<footer>데이터: adsb.lol · airplanes.live (무료 공개 ADS-B) · 지도: © OpenStreetMap, © CARTO — ETA는 현재 지상속도 기반 추정치로 실제 도착시간과 다를 수 있습니다.</footer>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+/* ============ 데이터 ============ */
+const AIRPORTS = {
+  ICN:{name:"인천",       lat:37.4602, lon:126.4407},
+  GMP:{name:"김포",       lat:37.5583, lon:126.7906},
+  LHR:{name:"런던 히드로", lat:51.4700, lon:-0.4543},
+  LGW:{name:"런던 개트윅", lat:51.1537, lon:-0.1821},
+  MAN:{name:"맨체스터",   lat:53.3537, lon:-2.2750},
+  CDG:{name:"파리 CDG",   lat:49.0097, lon:2.5479},
+  AMS:{name:"암스테르담", lat:52.3105, lon:4.7683},
+  FRA:{name:"프랑크푸르트",lat:50.0379, lon:8.5622},
+  MUC:{name:"뮌헨",       lat:48.3538, lon:11.7861},
+  ZRH:{name:"취리히",     lat:47.4581, lon:8.5555},
+  HEL:{name:"헬싱키",     lat:60.3172, lon:24.9633},
+  WAW:{name:"바르샤바",   lat:52.1657, lon:20.9671},
+  IST:{name:"이스탄불",   lat:41.2753, lon:28.7519},
+  DXB:{name:"두바이",     lat:25.2532, lon:55.3657},
+  AUH:{name:"아부다비",   lat:24.4539, lon:54.6511},
+  DOH:{name:"도하",       lat:25.2731, lon:51.6081},
+  SIN:{name:"싱가포르",   lat:1.3644,  lon:103.9915},
+  HKG:{name:"홍콩",       lat:22.3080, lon:113.9185},
+  NRT:{name:"도쿄 나리타", lat:35.7719, lon:140.3929},
+};
+
+/* 영국↔한국 주요 직항 노선 (편명 자동 인식) */
+const KNOWN_ROUTES = {
+  KE908:["LHR","ICN"], KE907:["ICN","LHR"],
+  OZ522:["LHR","ICN"], OZ521:["ICN","LHR"],
+  BA17:["LHR","ICN"],  BA18:["ICN","LHR"],
+};
+
+/* IATA 항공사 코드 → ICAO 관제 콜사인 접두어 */
+const AIRLINE_ICAO = {
+  KE:"KAL", OZ:"AAR", BA:"BAW", VS:"VIR", LH:"DLH", AF:"AFR", KL:"KLM",
+  EK:"UAE", EY:"ETD", QR:"QTR", TK:"THY", LO:"LOT", AY:"FIN", LX:"SWR",
+  SQ:"SIA", CX:"CPA", JL:"JAL", NH:"ANA", "7C":"JJA", TW:"TWB", LJ:"JNA",
+};
+
+/* ============ 지도 ============ */
+const map = L.map('map', {worldCopyJump:true, zoomControl:true}).setView([48, 45], 3);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  attribution:'© OpenStreetMap · © CARTO', maxZoom:12,
+}).addTo(map);
+
+let routeLine=null, doneLine=null, planeMarker=null, orgMarker=null, dstMarker=null;
+
+/* ============ 지오 계산 ============ */
+const R=6371, rad=d=>d*Math.PI/180, deg=r=>r*180/Math.PI;
+function haversine(a,b){
+  const dLat=rad(b.lat-a.lat), dLon=rad(b.lon-a.lon);
+  const h=Math.sin(dLat/2)**2 + Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLon/2)**2;
+  return 2*R*Math.asin(Math.sqrt(h));
+}
+/* 대권항로 중간점 보간 */
+function gcPoints(a,b,n=100){
+  const φ1=rad(a.lat),λ1=rad(a.lon),φ2=rad(b.lat),λ2=rad(b.lon);
+  const δ=2*Math.asin(Math.sqrt(Math.sin((φ2-φ1)/2)**2+Math.cos(φ1)*Math.cos(φ2)*Math.sin((λ2-λ1)/2)**2));
+  const pts=[];
+  for(let i=0;i<=n;i++){
+    const f=i/n;
+    if(δ===0){pts.push([a.lat,a.lon]);continue;}
+    const A=Math.sin((1-f)*δ)/Math.sin(δ), B=Math.sin(f*δ)/Math.sin(δ);
+    const x=A*Math.cos(φ1)*Math.cos(λ1)+B*Math.cos(φ2)*Math.cos(λ2);
+    const y=A*Math.cos(φ1)*Math.sin(λ1)+B*Math.cos(φ2)*Math.sin(λ2);
+    const z=A*Math.sin(φ1)+B*Math.sin(φ2);
+    pts.push([deg(Math.atan2(z,Math.sqrt(x*x+y*y))), deg(Math.atan2(y,x))]);
+  }
+  return pts;
+}
+
+/* ============ 상태 ============ */
+let currentFlight=null, currentCallsigns=[], currentRoute=null, timer=null, countdown=null;
+const REFRESH_SEC=30;
+const $=id=>document.getElementById(id);
+
+/* 노선 선택 드롭다운 채우기 */
+(function(){
+  const sel=$('routeSelect');
+  const pairs=[["LHR","ICN"],["ICN","LHR"],["LGW","ICN"],["MAN","ICN"],
+    ["CDG","ICN"],["AMS","ICN"],["FRA","ICN"],["MUC","ICN"],["ZRH","ICN"],
+    ["HEL","ICN"],["WAW","ICN"],["IST","ICN"],["DXB","ICN"],["AUH","ICN"],
+    ["DOH","ICN"],["SIN","ICN"],["HKG","ICN"],
+    ["LHR","DXB"],["LHR","DOH"],["LHR","IST"],["LHR","SIN"],["LHR","HKG"],["LHR","HEL"],["LHR","FRA"],["LHR","CDG"],["LHR","AMS"]];
+  for(const [o,d] of pairs){
+    const opt=document.createElement('option');
+    opt.value=o+"-"+d; opt.textContent=`${o} → ${d}`;
+    sel.appendChild(opt);
+  }
+})();
+
+/* 편명 → 콜사인 후보 생성 */
+function callsignCandidates(input){
+  const s=input.trim().toUpperCase().replace(/\s+/g,'');
+  const m=s.match(/^([A-Z0-9]{2})(\d{1,4}[A-Z]?)$/);
+  const cands=new Set([s]);
+  if(m && AIRLINE_ICAO[m[1]]){
+    const num=m[2];
+    cands.add(AIRLINE_ICAO[m[1]]+num);
+    cands.add(AIRLINE_ICAO[m[1]]+String(parseInt(num,10))); // 앞자리 0 제거형
+  }
+  return [...cands];
+}
+
+/* 노선 결정 */
+function resolveRoute(input){
+  const s=input.trim().toUpperCase().replace(/\s+/g,'');
+  const manual=$('routeSelect').value;
+  if(manual){ const [o,d]=manual.split('-'); return [o,d]; }
+  if(KNOWN_ROUTES[s]) return KNOWN_ROUTES[s];
+  const m=s.match(/^([A-Z0-9]{2})0*(\d+)/);
+  if(m && KNOWN_ROUTES[m[1]+m[2]]) return KNOWN_ROUTES[m[1]+m[2]];
+  return null;
+}
+
+/* ============ API 조회 ============ */
+async function fetchAircraft(callsigns){
+  const bases=[
+    c=>`https://api.adsb.lol/v2/callsign/${c}`,
+    c=>`https://api.airplanes.live/v2/callsign/${c}`,
+  ];
+  for(const cs of callsigns){
+    for(const base of bases){
+      try{
+        const r=await fetch(base(cs), {cache:"no-store"});
+        if(!r.ok) continue;
+        const j=await r.json();
+        const list=j.ac||j.aircraft||[];
+        const ac=list.find(a=>a.lat!=null&&a.lon!=null)||list[0];
+        if(ac) return {ac, cs};
+      }catch(e){/* 다음 소스 시도 */}
+    }
+  }
+  return null;
+}
+
+/* ============ 화면 갱신 ============ */
+function setStatus(mode,text){
+  const d=$('statusDot');
+  d.className='dot'+(mode==='live'?' live':mode==='off'?' off':'');
+  $('statusText').textContent=text;
+}
+
+function drawRoute(org,dst){
+  const O=AIRPORTS[org], D=AIRPORTS[dst];
+  if(routeLine) map.removeLayer(routeLine);
+  if(doneLine) map.removeLayer(doneLine);
+  if(orgMarker) map.removeLayer(orgMarker);
+  if(dstMarker) map.removeLayer(dstMarker);
+  const pts=gcPoints(O,D,120);
+  routeLine=L.polyline(pts,{color:'#5FA8FF',weight:2,opacity:.55,dashArray:'6 8'}).addTo(map);
+  const mk=(p,label)=>L.circleMarker([p.lat,p.lon],{radius:5,color:'#FFB454',fillColor:'#FFB454',fillOpacity:1})
+      .bindTooltip(label,{permanent:true,direction:'top',offset:[0,-8]});
+  orgMarker=mk(O,org).addTo(map);
+  dstMarker=mk(D,dst).addTo(map);
+  map.fitBounds(routeLine.getBounds(),{padding:[30,30]});
+  $('orgCode').textContent=org; $('orgName').textContent=O.name;
+  $('dstCode').textContent=dst; $('dstName').textContent=D.name;
+}
+
+function planeIcon(track){
+  return L.divIcon({className:'', iconSize:[34,34], iconAnchor:[17,17],
+    html:`<div class="plane-icon" style="transform:rotate(${(track||0)-90}deg); font-size:26px; color:#FFB454; text-shadow:0 0 10px rgba(255,180,84,.8);">✈</div>`});
+}
+
+function updateUI(ac, cs){
+  const [org,dst]=currentRoute;
+  const O=AIRPORTS[org], D=AIRPORTS[dst];
+  const pos={lat:ac.lat, lon:ac.lon};
+  const remain=haversine(pos,D);
+  const flown=haversine(O,pos);
+  const pct=Math.max(0,Math.min(100, flown/(flown+remain)*100));
+
+  // 지도
+  if(planeMarker) map.removeLayer(planeMarker);
+  planeMarker=L.marker([pos.lat,pos.lon],{icon:planeIcon(ac.track)}).addTo(map)
+    .bindTooltip(`${cs}<br>${Math.round((ac.alt_baro==='ground'?0:(ac.alt_baro||ac.alt_geom||0))).toLocaleString()} ft`,{direction:'top'});
+  if(doneLine) map.removeLayer(doneLine);
+  doneLine=L.polyline(gcPoints(O,pos,80),{color:'#FFB454',weight:3,opacity:.9}).addTo(map);
+
+  // 스트립
+  $('progFill').style.width=pct+'%';
+  $('progPlane').style.left=pct+'%';
+  $('progPct').textContent=pct.toFixed(0)+'%';
+  $('progRemain').textContent=`남은 거리 ${Math.round(remain).toLocaleString()} km`;
+
+  const altFt=ac.alt_baro==='ground'?0:(ac.alt_baro||ac.alt_geom||0);
+  const gsKt=ac.gs||0, gsKmh=Math.round(gsKt*1.852);
+  $('stAlt').innerHTML=`${Math.round(altFt).toLocaleString()} <small>ft</small>`;
+  $('stSpd').innerHTML=`${gsKmh.toLocaleString()} <small>km/h</small>`;
+  $('stTrk').innerHTML=`${Math.round(ac.track||0)} <small>°</small>`;
+  $('stReg').textContent=(ac.r||ac.reg||'—')+(ac.t?` · ${ac.t}`:'');
+
+  // ETA (KST)
+  if(gsKt>80){
+    const hrs=remain/(gsKt*1.852);
+    const eta=new Date(Date.now()+hrs*3600e3);
+    const kst=eta.toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit',hour12:false});
+    const kstDate=eta.toLocaleDateString('ko-KR',{timeZone:'Asia/Seoul',month:'long',day:'numeric',weekday:'short'});
+    const h=Math.floor(hrs), m=Math.round((hrs-h)*60);
+    $('etaTime').textContent=kst;
+    $('etaSub').textContent=`${kstDate} · 남은 비행 약 ${h}시간 ${m}분 (현재 속도 기준)`;
+  }else{
+    $('etaTime').textContent='--:--';
+    $('etaSub').textContent='지상 또는 저속 — 이륙 후 ETA가 계산됩니다';
+  }
+
+  const seen=ac.seen!=null?Math.round(ac.seen):0;
+  setStatus('live', `실시간 수신 중 · 콜사인 ${cs} · 마지막 신호 ${seen}초 전`);
+  $('callsignShown').textContent=cs;
+}
+
+/* ============ 추적 루프 ============ */
+async function poll(){
+  setStatus('', '조회 중…');
+  const res=await fetchAircraft(currentCallsigns);
+  if(res){
+    updateUI(res.ac, res.cs);
+  }else{
+    setStatus('off','신호 없음 — 이륙 전이거나 수신 범위(시베리아·해상 등) 밖일 수 있습니다. 자동 재시도합니다.');
+  }
+  startCountdown();
+}
+function startCountdown(){
+  let s=REFRESH_SEC;
+  clearInterval(countdown);
+  $('refreshInfo').textContent=`↻ ${s}초 후 자동 갱신`;
+  countdown=setInterval(()=>{
+    s--; $('refreshInfo').textContent=`↻ ${s}초 후 자동 갱신`;
+    if(s<=0) clearInterval(countdown);
+  },1000);
+}
+
+function startTracking(){
+  const input=$('flightInput').value;
+  if(!input.trim()){ alert('편명을 입력하세요 (예: KE908)'); return; }
+  const route=resolveRoute(input);
+  if(!route){
+    setStatus('off','노선을 자동 인식하지 못했습니다. 상단에서 노선을 직접 선택한 뒤 다시 시작하세요.');
+    return;
+  }
+  currentFlight=input.trim().toUpperCase();
+  currentCallsigns=callsignCandidates(currentFlight);
+  currentRoute=route;
+  $('flightCode').textContent=currentFlight;
+  drawRoute(route[0], route[1]);
+  clearInterval(timer);
+  poll();
+  timer=setInterval(poll, REFRESH_SEC*1000);
+
+  // 공유용 URL 갱신 + 마지막 편명 저장
+  try{
+    const u=new URL(location.href);
+    u.searchParams.set('flight', currentFlight);
+    const manual=$('routeSelect').value;
+    if(manual) u.searchParams.set('route', manual); else u.searchParams.delete('route');
+    history.replaceState(null,'',u);
+    localStorage.setItem('nf_last_flight', currentFlight);
+    if(manual) localStorage.setItem('nf_last_route', manual);
+    else localStorage.removeItem('nf_last_route');
+  }catch(e){}
+}
+
+$('trackBtn').addEventListener('click', startTracking);
+$('flightInput').addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.target.blur(); startTracking(); } });
+
+/* 탭 복귀 시 즉시 갱신 (모바일에서 백그라운드 → 복귀) */
+document.addEventListener('visibilitychange', ()=>{
+  if(!document.hidden && currentRoute) poll();
+});
+
+/* URL 파라미터 or 마지막 편명으로 자동 시작
+   예: index.html?flight=KE908  /  ?flight=QR867&route=DOH-ICN */
+(function(){
+  try{
+    const p=new URLSearchParams(location.search);
+    const f=p.get('flight')||localStorage.getItem('nf_last_flight');
+    const r=p.get('route')||localStorage.getItem('nf_last_route');
+    if(r && [...$('routeSelect').options].some(o=>o.value===r)) $('routeSelect').value=r;
+    if(f){ $('flightInput').value=f.toUpperCase(); startTracking(); }
+  }catch(e){}
+})();
+</script>
+</body>
+</html>
