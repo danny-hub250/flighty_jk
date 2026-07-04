@@ -22,6 +22,7 @@ https://danny-hub250.github.io/flighty_jk/
 
 `index.html` 파일을 다운로드해서 브라우저(Chrome, Edge, Safari)로 열기만 하면 됩니다. 인터넷 연결만 필요합니다.
 
+
 ## 📖 사용법
 
 1. **편명 입력** — 예: `KE908`, `OZ522`, `BA17`
